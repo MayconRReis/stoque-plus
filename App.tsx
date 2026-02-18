@@ -142,8 +142,7 @@ const App: React.FC = () => {
     setIsSearching(true);
     try {
       const timestampedUrl = `${GOOGLE_CSV_URL}&t=${Date.now()}`;
-      const url = `https://corsproxy.io/?${encodeURIComponent(timestampedUrl)}`;
-      const response = await fetch(url);
+      const url = "https://script.google.com/macros/s/AKfycbz4ymyUF9w8JrK2CciIay2C3jqeYYgwq7ldO5Ccn6Y-YrxacgoUICmtr_6CARZ9UzVY/exec";
       const csvText = await response.text();
       const rows = csvText.split('\n').map(line => {
         const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || [];
