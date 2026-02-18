@@ -6,10 +6,6 @@ import { InventoryDetailModal } from './components/InventoryDetailModal';
 import { FinishedProductModal } from './components/FinishedProductModal';
 import { InventoryBulkConfirmModal } from './components/InventoryBulkConfirmModal';
 
-const SPREADSHEET_ID = '1BBsxodwfNx-sB7xtcxA93JRAQCRZ7z_BGC2efOPxu4M';
-const SHEET_NAME = 'Dados_Carregamentos';
-const GOOGLE_CSV_URL = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_NAME}`;
-
 const generateSlots = (): WarehouseSlot[] => {
   const slots: WarehouseSlot[] = [];
   for (let l = 1; l <= 3; l++) {
@@ -137,64 +133,92 @@ const App: React.FC = () => {
     setHistory(prev => [newEntry, ...prev]);
   };
 
+  // --- FUNÇÃO DE BUSCA NA PLANILHA (VERSÃO JSON) ---
   const searchByLoadingId = async (targetId: string) => {
+    // 1. Se o campo de busca estiver vazio, não faz nada
     if (!targetId.trim()) return;
+    
+    // 2. Ativa o ícone de "carregando"
     setIsSearching(true);
+
     try {
-      const timestampedUrl = `${GOOGLE_CSV_URL}&t=${Date.now()}`;
+      // 3. Link do seu Google Apps Script (o mesmo que você já estava usando)
       const url = "https://script.google.com/macros/s/AKfycbz4ymyUF9w8JrK2CciIay2C3jqeYYgwq7ldO5Ccn6Y-YrxacgoUICmtr_6CARZ9UzVY/exec";
-      const csvText = await response.text();
-      const rows = csvText.split('\n').map(line => {
-        const matches = line.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || [];
-        return matches.map(cell => cell.replace(/^"|"$/g, '').trim());
-      });
+      
+      const response = await fetch(url);
+      
+      if (!response.ok) throw new Error("Erro ao conectar com a planilha");
+
+      // 4. Recebe os dados como uma "tabela" (array de arrays)
+      const rows: any[][] = await response.json(); 
+      
       const newEntries: SheetRow[] = [];
+
+      // 5. O loop percorre a tabela linha por linha
+      // Começamos do 1 porque a linha 0 são os nomes das colunas
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i];
-        if (row.length < 6) continue;
+        
+        /* Mapeamento das colunas conforme seu JSON:
+           row[0] = ID_CARREGAMENTO ("0001")
+           row[2] = OP ("430-107")
+           row[3] = EXPEDIÇÃO (Nome do Produto)
+           row[4] = LOTE
+           row[5] = PALLETS (Quantidade)
+        */
+        
         const rowId = String(row[0] || '').trim();
         const rowOp = String(row[2] || '').trim();
         const rowLot = String(row[4] || '').trim();
+
+        // Só adiciona se o ID for o que você digitou e a OP começar com o número 4
         if (rowId === targetId && rowOp.startsWith('4')) {
-            const uniqueId = `${rowId}-${rowOp}-${rowLot}`; 
-            if (!data.some(d => d.id === uniqueId)) {
-                newEntries.push({
-                    id: uniqueId,
-                    originOP: rowOp,
-                    description: row[3] || '',
-                    lot: rowLot,
-                    pallets: parseInt((row[5] || '0').replace(/\D/g, '')) || 0,
-                    date: row[1] || '',
-                    status: StockStatus.PENDING,
-                    loadingId: rowId
-                });
-            }
+          const uniqueId = `${rowId}-${rowOp}-${rowLot}`;
+          
+          // Verifica se essa linha já não foi adicionada antes no seu app
+          if (!data.some(d => d.id === uniqueId)) {
+            newEntries.push({
+              id: uniqueId,
+              loadingId: rowId,
+              date: String(row[1] || ''), // Data do E-mail
+              originOP: rowOp,
+              description: String(row[3] || ''), // Descrição do produto
+              lot: rowLot,
+              pallets: parseInt(String(row[5] || '0')) || 0,
+              status: StockStatus.PENDING // Começa como Pendente
+            });
+          }
         }
       }
 
+      // 6. Se não encontrou nada com aquele ID
       if (newEntries.length === 0) {
-        showNotification(`ID "${targetId}" não encontrado na base de dados.`, 'error');
+        showNotification(`ID "${targetId}" não encontrado ou sem OPs iniciando em '4'.`, 'error');
         setIsSearching(false);
         return;
       }
 
-      // Check if ID was already processed
+      // 7. Lógica para evitar duplicar carregamentos inteiros
       if (processedIds.includes(targetId)) {
         setImportConfirmationContext({ targetId, entries: newEntries });
       } else {
+        // Adiciona os novos dados à lista que já aparece na tela
         setData(prev => [...prev, ...newEntries]);
+        // Marca esse ID como processado
         setProcessedIds(prev => [...prev, targetId]);
+        // Limpa o campo de busca
         setSearchLoadingId('');
-        showNotification(`ID ${targetId} importado com sucesso.`);
+        showNotification(`ID ${targetId} importado com sucesso!`);
       }
-    } catch (e) { 
-      console.error(e); 
-      showNotification("Erro ao conectar com o servidor.", "error");
-    } finally { 
-      setIsSearching(false); 
+
+    } catch (e) {
+      console.error("Erro:", e);
+      showNotification("Não consegui buscar os dados. Verifique a internet ou o link da planilha.", "error");
+    } finally {
+      // 8. Desativa o ícone de "carregando"
+      setIsSearching(false);
     }
   };
-
   const confirmImportAgain = () => {
     if (!importConfirmationContext) return;
     const { entries, targetId } = importConfirmationContext;
